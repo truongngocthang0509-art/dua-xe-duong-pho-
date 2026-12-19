@@ -270,17 +270,23 @@ kbd{font:800 13px var(--body);background:rgba(255,255,255,.14);border:1px solid 
 (()=>{
 const C=window.EOLA_SUPABASE||{};let sb=null;
 try{if(window.supabase&&C.url&&C.key)sb=window.supabase.createClient(C.url,C.key,{auth:{persistSession:true,autoRefreshToken:true},realtime:{params:{eventsPerSecond:20}}})}catch(e){console.warn('Supabase init',e)}
-if(!sb){console.warn('Không khởi tạo được Supabase: kiểm tra URL/key và kết nối mạng.');return}
+if(!sb){window.__authErr=window.supabase?'URL hoặc khóa Supabase không hợp lệ':'không tải được thư viện Supabase (cdn.jsdelivr.net bị chặn hoặc mất mạng)';console.warn('Không khởi tạo được Supabase:',window.__authErr);window.addEventListener('DOMContentLoaded',()=>setTimeout(()=>window.__banner&&window.__banner('Chưa kết nối được Supabase: '+window.__authErr),300));return}
+function banner(msg){let bn=document.getElementById('dgBanner');if(!bn){bn=document.createElement('div');bn.id='dgBanner';bn.style.cssText='position:fixed;left:8px;right:8px;top:8px;z-index:99;background:#7a1630;color:#fff;border:3px solid #ffc93c;border-radius:14px;padding:10px 14px;font:700 15px system-ui,sans-serif;display:flex;gap:10px;align-items:flex-start';document.body.appendChild(bn)}
+bn.textContent='';const sp=document.createElement('span');sp.style.flex='1';sp.textContent='⚠️ '+msg;const bx=document.createElement('button');bx.textContent='✕';bx.style.cssText='border:0;border-radius:8px;padding:4px 10px;font-weight:900;cursor:pointer';bx.onclick=()=>bn.remove();bn.append(sp,bx)}
+window.__banner=banner;
 async function diag(){if(window.__dg)return;window.__dg=1;let msg='';
 try{const r=await fetch(C.url+'/auth/v1/health',{headers:{apikey:C.key}});if(!r.ok&&r.status!==401)msg='Supabase trả lỗi '+r.status+'. Kiểm tra lại Project URL và khóa trong dòng EOLA_SUPABASE.'}
 catch(e){msg='Trình duyệt không kết nối được tới Supabase ('+(e&&e.message)+'). Nếu bạn mở file trong khung xem trước (claude.ai, VS Code Preview) thì hãy mở bằng Chrome hoặc Edge; hoặc kiểm tra mạng và Project URL.'}
 if(!msg){const r=await new Promise(res=>{let w;try{w=new WebSocket(C.url.replace(/^http/,'ws')+'/realtime/v1/websocket?apikey='+encodeURIComponent(C.key)+'&vsn=1.0.0')}catch(e){res('lỗi '+e.message);return}
 const t=setTimeout(()=>{try{w.close()}catch(_){}res('quá thời gian')},6000);w.onopen=()=>{clearTimeout(t);try{w.close()}catch(_){}res('ok')};w.onerror=()=>{clearTimeout(t);res('bị chặn')}});
-msg=r==='ok'?'Kết nối Realtime mở được nhưng kênh bị từ chối. Vào Supabase, Project Settings, Realtime settings, bật "Allow public access" (và "Enable Realtime"), rồi tải lại trang.':'Không mở được WebSocket tới Supabase ('+r+'). Mạng, tường lửa hoặc khung xem trước đang chặn websocket.'}
-console.warn('[EOLA chẩn đoán]',msg);const el=document.getElementById('hMsg');if(el)el.textContent=msg;try{const m=document.getElementById('aMsg');if(m&&!document.getElementById('lobby').offsetParent)m.textContent=msg}catch(_){}}
+msg=r==='ok'?'Kết nối Realtime mở được nhưng kênh bị từ chối'+(window.__rtErr?' ('+window.__rtErr+')':'')+'. Vào Supabase, Project Settings, Realtime settings, bật "Allow public access" (và "Enable Realtime"), rồi tải lại trang.':'Không mở được WebSocket tới Supabase ('+r+'). Mạng, tường lửa hoặc khung xem trước đang chặn websocket.'}
+console.warn('[EOLA chẩn đoán]',msg);if(window.__authErr&&/anonymous|disabled|signup/i.test(window.__authErr))msg='Đăng nhập ẩn danh đang bị tắt trong Supabase ('+window.__authErr+'). Vào Authentication, Sign In / Providers, bật "Allow anonymous sign-ins", Save, rồi tải lại trang.';
+if(!msg)msg='Không rõ nguyên nhân'+(window.__rtErr?': '+window.__rtErr:'')+'. Kiểm tra Realtime đã bật trong Supabase.';
+banner('Phòng online lỗi: '+msg)}
+window.__diag=diag;
 let uidP=null;
 function getUid(){if(uidP)return uidP;uidP=(async()=>{const g=await sb.auth.getSession();if(g.data&&g.data.session&&g.data.session.user)return g.data.session.user.id;
-const r=await sb.auth.signInAnonymously();if(r.error)throw r.error;return r.data.user.id})();uidP.catch(()=>{uidP=null});return uidP}
+const r=await sb.auth.signInAnonymously();if(r.error){window.__authErr=r.error.message||String(r.error);throw r.error}return r.data.user.id})();uidP.catch(e=>{uidP=null;if(!window.__authErr)window.__authErr=(e&&e.message)||String(e)});return uidP}
 const user={id:()=>getUid(),me:async()=>({name:''})};
 const db={doc:path=>({
  async get(){const r=await sb.from('kv').select('data').eq('path',path).maybeSingle();if(r.error)throw r.error;const d=r.data;return{exists:!!d,data:()=>d?d.data:undefined}},
@@ -297,7 +303,7 @@ const room={async join(name){
  ch.on('presence',{event:'sync'},note);
  ch.on('broadcast',{event:'*'},m=>{const p=m.payload||{};(hs[m.event]||[]).slice().forEach(f=>{try{f({peer:p.f,isMe:p.f===me,data:p.d})}catch(_){}})});
  try{await new Promise((res,rej)=>{const t=setTimeout(()=>rej(new Error('timeout')),8000);
-  ch.subscribe(s=>{if(s==='SUBSCRIBED'){clearTimeout(t);res()}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'||s==='CLOSED'){clearTimeout(t);rej(new Error(s))}})})}
+  ch.subscribe((s,err)=>{if(s==='SUBSCRIBED'){clearTimeout(t);res()}else if(s==='CHANNEL_ERROR'||s==='TIMED_OUT'||s==='CLOSED'){clearTimeout(t);window.__rtErr=err&&(err.message||String(err))||'';rej(new Error(s))}})})}
  catch(e){console.error('Realtime join lỗi:',name,e);try{sb.removeChannel(ch)}catch(_){}setTimeout(diag,800);throw e}
  return{
   emit:async(t,d)=>{await ch.send({type:'broadcast',event:t,payload:{f:me,d}})},
@@ -1329,8 +1335,8 @@ catch(_){tx('pMsg','Mã không hợp lệ hoặc không kết nối được. H�
 $('pCopy').onclick=async()=>{try{await navigator.clipboard.writeText($('pOut').value);tx('pMsg','Đã sao chép.')}catch(_){$('pOut').select();tx('pMsg','Hãy bấm giữ để sao chép.')}};
 $('pX').onclick=()=>{sh('p2p',false);try{rtc&&rtc.close()}catch(_){}rtc=null};
 async function login(){tx('aMsg','Đang đăng nhập...');let u=null;try{u=typeof claude!='undefined'&&await claude.use('user')}catch(_){}
-let id=null;try{id=u?await u.id():null}catch(_){}
-if(!id){tx('aMsg','Không kết nối được Supabase (kiểm tra mạng hoặc bật Anonymous sign-ins). Hãy dùng "Biệt danh + PIN" hoặc Chơi khách.');return}
+let id=null,lerr='';try{id=u?await u.id():null}catch(e){lerr=(e&&e.message)||String(e)}
+if(!id){tx('aMsg','Không kết nối được Supabase'+(lerr?': '+lerr:'')+'. Hãy dùng "Biệt danh + PIN" hoặc Chơi khách.');try{window.__diag&&window.__diag()}catch(_){}return}
 NET.uid=id;try{NET.db=await claude.use('db')}catch(_){}
 try{if(NET.db){const s2=await NET.db.doc('data/users/'+id+'/rig').get();if(s2.exists){RIG=sanRig(s2.data());syncTune()}}}catch(_){}
 let p=null;try{if(NET.db){const s=await NET.db.doc('data/users/'+id+'/profile').get();if(s.exists)p=s.data()}}catch(_){}
